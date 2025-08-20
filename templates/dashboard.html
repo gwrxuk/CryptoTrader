@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DeFi Trading Bot Dashboard</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        .gradient-bg {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+        .card-shadow {
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+        }
+        .pulse-animation {
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.7; }
+        }
+        .status-indicator {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 8px;
+        }
+        .status-online { background-color: #10b981; }
+        .status-offline { background-color: #ef4444; }
+        .metric-card {
+            transition: transform 0.2s ease-in-out;
+        }
+        .metric-card:hover {
+            transform: translateY(-2px);
+        }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans">
+    <!-- Header -->
+    <header class="gradient-bg text-white shadow-lg">
+        <div class="container mx-auto px-6 py-4">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center">
+                    <i class="fas fa-robot text-3xl mr-3"></i>
+                    <h1 class="text-2xl font-bold">DeFi Trading Bot Dashboard</h1>
+                </div>
+                <div class="flex items-center">
+                    <span class="status-indicator" id="connection-status"></span>
+                    <span id="connection-text">Connecting...</span>
+                    <span class="ml-4 text-sm" id="last-update">Last update: --</span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="container mx-auto px-6 py-8">
+        <!-- Portfolio Summary Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+            <!-- Total Portfolio Value -->
+            <div class="bg-white rounded-lg p-6 card-shadow metric-card">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-gray-600 text-sm font-medium">Portfolio Value</p>
+                        <p class="text-2xl font-bold text-gray-800" id="portfolio-value">$0.00</p>
+                    </div>
+                    <div class="bg-blue-100 p-3 rounded-full">
+                        <i class="fas fa-wallet text-blue-600 text-xl"></i>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Total P&L -->
+            <div class="bg-white rounded-lg p-6 card-shadow metric-card">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-gray-600 text-sm font-medium">Total P&L</p>
+                        <p class="text-2xl font-bold" id="total-pnl">$0.00</p>
+                        <p class="text-sm" id="pnl-percentage">0.00%</p>
+                    </div>
+                    <div class="bg-green-100 p-3 rounded-full">
+                        <i class="fas fa-chart-line text-green-600 text-xl"></i>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Active Positions -->
+            <div class="bg-white rounded-lg p-6 card-shadow metric-card">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-gray-600 text-sm font-medium">Active Positions</p>
+                        <p class="text-2xl font-bold text-gray-800" id="active-positions">0</p>
+                    </div>
+                    <div class="bg-purple-100 p-3 rounded-full">
+                        <i class="fas fa-coins text-purple-600 text-xl"></i>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Cash Balance -->
+            <div class="bg-white rounded-lg p-6 card-shadow metric-card">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-gray-600 text-sm font-medium">Cash Balance</p>
+                        <p class="text-2xl font-bold text-gray-800" id="cash-balance">$0.00</p>
+                    </div>
+                    <div class="bg-yellow-100 p-3 rounded-full">
+                        <i class="fas fa-dollar-sign text-yellow-600 text-xl"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Charts Section -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+            <!-- Portfolio Performance Chart -->
+            <div class="bg-white rounded-lg p-6 card-shadow">
+                <h3 class="text-lg font-semibold text-gray-800 mb-4">Portfolio Performance</h3>
+                <canvas id="portfolio-chart" height="200"></canvas>
+            </div>
+
+            <!-- Price Chart -->
+            <div class="bg-white rounded-lg p-6 card-shadow">
+                <h3 class="text-lg font-semibold text-gray-800 mb-4">Price Movements</h3>
+                <div class="mb-4">
+                    <select id="token-selector" class="border border-gray-300 rounded-md px-3 py-2 text-sm">
+                        <option value="">Select Token</option>
+                    </select>
+                </div>
+                <canvas id="price-chart" height="200"></canvas>
+            </div>
+        </div>
+
+        <!-- Strategy Status and Signals -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+            <!-- Strategy Status -->
+            <div class="bg-white rounded-lg p-6 card-shadow">
+                <h3 class="text-lg font-semibold text-gray-800 mb-4">Strategy Status</h3>
+                <div id="strategy-status">
+                    <div class="text-center text-gray-500 py-4">Loading strategies...</div>
+                </div>
+            </div>
+
+            <!-- Recent Signals -->
+            <div class="bg-white rounded-lg p-6 card-shadow">
+                <h3 class="text-lg font-semibold text-gray-800 mb-4">Recent Signals</h3>
+                <div id="recent-signals" class="max-h-64 overflow-y-auto">
+                    <div class="text-center text-gray-500 py-4">No signals yet...</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Positions and Trades -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Current Positions -->
+            <div class="bg-white rounded-lg p-6 card-shadow">
+                <h3 class="text-lg font-semibold text-gray-800 mb-4">Current Positions</h3>
+                <div id="current-positions" class="overflow-x-auto">
+                    <div class="text-center text-gray-500 py-4">No positions yet...</div>
+                </div>
+            </div>
+
+            <!-- Recent Trades -->
+            <div class="bg-white rounded-lg p-6 card-shadow">
+                <h3 class="text-lg font-semibold text-gray-800 mb-4">Recent Trades</h3>
+                <div id="recent-trades" class="max-h-64 overflow-y-auto">
+                    <div class="text-center text-gray-500 py-4">No trades yet...</div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // Initialize Socket.IO connection
+        const socket = io();
+        
+        // Chart instances
+        let portfolioChart = null;
+        let priceChart = null;
+
+        // Connection status
+        socket.on('connect', function() {
+            document.getElementById('connection-status').className = 'status-indicator status-online';
+            document.getElementById('connection-text').textContent = 'Connected';
+        });
+
+        socket.on('disconnect', function() {
+            document.getElementById('connection-status').className = 'status-indicator status-offline';
+            document.getElementById('connection-text').textContent = 'Disconnected';
+        });
+
+        // Real-time portfolio updates
+        socket.on('portfolio_update', function(data) {
+            updatePortfolioMetrics(data);
+            updatePortfolioChart(data);
+        });
+
+        // Real-time price updates
+        socket.on('price_update', function(data) {
+            updateTokenSelector(Object.keys(data));
+            updatePriceChart(data);
+        });
+
+        // Update portfolio metrics
+        function updatePortfolioMetrics(data) {
+            document.getElementById('portfolio-value').textContent = formatCurrency(data.total_value);
+            
+            const pnlElement = document.getElementById('total-pnl');
+            const pnlPercentElement = document.getElementById('pnl-percentage');
+            
+            pnlElement.textContent = formatCurrency(data.total_pnl);
+            pnlPercentElement.textContent = `${data.total_pnl_percentage.toFixed(2)}%`;
+            
+            // Color coding for P&L
+            if (data.total_pnl >= 0) {
+                pnlElement.className = 'text-2xl font-bold text-green-600';
+                pnlPercentElement.className = 'text-sm text-green-600';
+            } else {
+                pnlElement.className = 'text-2xl font-bold text-red-600';
+                pnlPercentElement.className = 'text-sm text-red-600';
+            }
+            
+            document.getElementById('active-positions').textContent = data.positions_count;
+            document.getElementById('cash-balance').textContent = formatCurrency(data.cash_balance);
+            
+            // Update last update time
+            document.getElementById('last-update').textContent = `Last update: ${new Date().toLocaleTimeString()}`;
+        }
+
+        // Initialize portfolio chart
+        function initPortfolioChart() {
+            const ctx = document.getElementById('portfolio-chart').getContext('2d');
+            portfolioChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: 'Portfolio Value',
+                        data: [],
+                        borderColor: 'rgb(59, 130, 246)',
+                        backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                        tension: 0.1
+                    }, {
+                        label: 'P&L',
+                        data: [],
+                        borderColor: 'rgb(16, 185, 129)',
+                        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                        tension: 0.1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: false,
+                            ticks: {
+                                callback: function(value) {
+                                    return '$' + value.toLocaleString();
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // Initialize price chart
+        function initPriceChart() {
+            const ctx = document.getElementById('price-chart').getContext('2d');
+            priceChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: 'Price',
+                        data: [],
+                        borderColor: 'rgb(139, 92, 246)',
+                        backgroundColor: 'rgba(139, 92, 246, 0.1)',
+                        tension: 0.1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: false,
+                            ticks: {
+                                callback: function(value) {
+                                    return '$' + value.toFixed(2);
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // Update portfolio chart
+        function updatePortfolioChart(data) {
+            if (!portfolioChart) return;
+            
+            const now = new Date().toLocaleTimeString();
+            portfolioChart.data.labels.push(now);
+            portfolioChart.data.datasets[0].data.push(data.total_value);
+            portfolioChart.data.datasets[1].data.push(data.total_pnl);
+            
+            // Keep only last 20 data points
+            if (portfolioChart.data.labels.length > 20) {
+                portfolioChart.data.labels.shift();
+                portfolioChart.data.datasets[0].data.shift();
+                portfolioChart.data.datasets[1].data.shift();
+            }
+            
+            portfolioChart.update('none');
+        }
+
+        // Update token selector
+        function updateTokenSelector(tokens) {
+            const selector = document.getElementById('token-selector');
+            const currentValue = selector.value;
+            
+            // Clear existing options except the first one
+            selector.innerHTML = '<option value="">Select Token</option>';
+            
+            tokens.forEach(token => {
+                const option = document.createElement('option');
+                option.value = token;
+                option.textContent = token;
+                selector.appendChild(option);
+            });
+            
+            // Restore selection if it still exists
+            if (tokens.includes(currentValue)) {
+                selector.value = currentValue;
+            }
+        }
+
+        // Update price chart
+        function updatePriceChart(priceData) {
+            const selectedToken = document.getElementById('token-selector').value;
+            if (!selectedToken || !priceData[selectedToken] || !priceChart) return;
+            
+            const now = new Date().toLocaleTimeString();
+            priceChart.data.labels.push(now);
+            priceChart.data.datasets[0].data.push(priceData[selectedToken]);
+            
+            // Keep only last 20 data points
+            if (priceChart.data.labels.length > 20) {
+                priceChart.data.labels.shift();
+                priceChart.data.datasets[0].data.shift();
+            }
+            
+            priceChart.update('none');
+        }
+
+        // Token selector change handler
+        document.getElementById('token-selector').addEventListener('change', function() {
+            if (priceChart) {
+                priceChart.data.labels = [];
+                priceChart.data.datasets[0].data = [];
+                priceChart.update();
+            }
+        });
+
+        // Load initial data
+        async function loadInitialData() {
+            try {
+                // Load portfolio data
+                const portfolioResponse = await fetch('/api/portfolio');
+                const portfolioData = await portfolioResponse.json();
+                if (!portfolioData.error) {
+                    updatePortfolioMetrics(portfolioData);
+                    updatePositionsTable(portfolioData.positions);
+                    updateTradesTable(portfolioData.recent_trades);
+                }
+
+                // Load strategy data
+                const strategyResponse = await fetch('/api/strategies');
+                const strategyData = await strategyResponse.json();
+                if (!strategyData.error) {
+                    updateStrategyStatus(strategyData);
+                }
+
+                // Load signals
+                const signalsResponse = await fetch('/api/signals');
+                const signalsData = await signalsResponse.json();
+                if (!signalsData.error) {
+                    updateSignalsList(signalsData);
+                }
+
+            } catch (error) {
+                console.error('Error loading initial data:', error);
+            }
+        }
+
+        // Update strategy status
+        function updateStrategyStatus(strategies) {
+            const container = document.getElementById('strategy-status');
+            let html = '';
+            
+            for (const [name, data] of Object.entries(strategies)) {
+                const statusClass = data.is_active ? 'text-green-600' : 'text-red-600';
+                const statusIcon = data.is_active ? 'fa-check-circle' : 'fa-times-circle';
+                
+                html += `
+                    <div class="flex items-center justify-between py-2 border-b border-gray-200">
+                        <span class="font-medium">${name}</span>
+                        <span class="${statusClass}">
+                            <i class="fas ${statusIcon} mr-1"></i>
+                            ${data.is_active ? 'Active' : 'Inactive'}
+                        </span>
+                    </div>
+                `;
+            }
+            
+            container.innerHTML = html || '<div class="text-center text-gray-500 py-4">No strategies loaded</div>';
+        }
+
+        // Update signals list
+        function updateSignalsList(signals) {
+            const container = document.getElementById('recent-signals');
+            let html = '';
+            
+            signals.slice(-10).reverse().forEach(signal => {
+                const actionClass = signal.action === 'BUY' ? 'text-green-600' : 'text-red-600';
+                const time = new Date(signal.timestamp).toLocaleTimeString();
+                
+                html += `
+                    <div class="flex items-center justify-between py-2 border-b border-gray-200">
+                        <div>
+                            <span class="font-medium">${signal.symbol}</span>
+                            <span class="text-sm text-gray-500 ml-2">${signal.chain}</span>
+                        </div>
+                        <div class="text-right">
+                            <span class="${actionClass} font-medium">${signal.action}</span>
+                            <div class="text-xs text-gray-500">${time}</div>
+                        </div>
+                    </div>
+                `;
+            });
+            
+            container.innerHTML = html || '<div class="text-center text-gray-500 py-4">No signals yet...</div>';
+        }
+
+        // Update positions table
+        function updatePositionsTable(positions) {
+            const container = document.getElementById('current-positions');
+            
+            if (!positions || positions.length === 0) {
+                container.innerHTML = '<div class="text-center text-gray-500 py-4">No positions yet...</div>';
+                return;
+            }
+            
+            let html = `
+                <table class="min-w-full text-sm">
+                    <thead>
+                        <tr class="border-b border-gray-200">
+                            <th class="text-left py-2">Symbol</th>
+                            <th class="text-left py-2">Size</th>
+                            <th class="text-left py-2">P&L</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+            
+            positions.forEach(pos => {
+                const pnlClass = pos['PnL %'] >= 0 ? 'text-green-600' : 'text-red-600';
+                html += `
+                    <tr class="border-b border-gray-100">
+                        <td class="py-2">${pos.Symbol}</td>
+                        <td class="py-2">${pos.Size.toFixed(4)}</td>
+                        <td class="py-2 ${pnlClass}">${pos['PnL %'].toFixed(2)}%</td>
+                    </tr>
+                `;
+            });
+            
+            html += '</tbody></table>';
+            container.innerHTML = html;
+        }
+
+        // Update trades table
+        function updateTradesTable(trades) {
+            const container = document.getElementById('recent-trades');
+            
+            if (!trades || trades.length === 0) {
+                container.innerHTML = '<div class="text-center text-gray-500 py-4">No trades yet...</div>';
+                return;
+            }
+            
+            let html = '<div class="space-y-2">';
+            
+            trades.slice(-5).reverse().forEach(trade => {
+                const actionClass = trade.action === 'BUY' ? 'text-green-600' : 'text-red-600';
+                const time = new Date(trade.timestamp).toLocaleTimeString();
+                
+                html += `
+                    <div class="flex items-center justify-between py-2 border-b border-gray-100">
+                        <div>
+                            <span class="${actionClass} font-medium">${trade.action}</span>
+                            <span class="ml-2">${trade.symbol}</span>
+                        </div>
+                        <div class="text-right text-sm text-gray-500">
+                            <div>${formatCurrency(trade.size * trade.price)}</div>
+                            <div>${time}</div>
+                        </div>
+                    </div>
+                `;
+            });
+            
+            html += '</div>';
+            container.innerHTML = html;
+        }
+
+        // Utility function to format currency
+        function formatCurrency(value) {
+            return '$' + parseFloat(value).toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            });
+        }
+
+        // Initialize everything when page loads
+        document.addEventListener('DOMContentLoaded', function() {
+            initPortfolioChart();
+            initPriceChart();
+            loadInitialData();
+            
+            // Refresh data every 30 seconds
+            setInterval(loadInitialData, 30000);
+        });
+    </script>
+</body>
+</html>
